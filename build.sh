@@ -5,21 +5,53 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
 VCPKG_ROOT="${VCPKG_ROOT:-$HOME/vcpkg}"
-TRIPLET="${VCPKG_TARGET_TRIPLET:-x64-mingw-dynamic}"
 BUILD_TYPE="${CMAKE_BUILD_TYPE:-Debug}"
 TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
 
+# ---------------------------------------------------------------------------
+# Platform detection
+# ---------------------------------------------------------------------------
+case "$(uname -s)" in
+    Linux*)
+        PLATFORM="linux"
+        TRIPLET="${VCPKG_TARGET_TRIPLET:-x64-linux}"
+        GENERATOR="Unix Makefiles"
+        EXE="build/test_log"
+        ;;
+    MINGW*|MSYS*|CYGWIN*)
+        PLATFORM="windows"
+        TRIPLET="${VCPKG_TARGET_TRIPLET:-x64-mingw-dynamic}"
+        GENERATOR="MinGW Makefiles"
+        EXE="build/test_log.exe"
+        ;;
+    *)
+        echo "ERROR: Unsupported platform: $(uname -s)" >&2
+        exit 1
+        ;;
+esac
+
+# ---------------------------------------------------------------------------
+# vcpkg toolchain check
+# ---------------------------------------------------------------------------
 if [ ! -f "$TOOLCHAIN_FILE" ]; then
     echo "ERROR: vcpkg toolchain not found at: $TOOLCHAIN_FILE" >&2
     exit 1
 fi
 
-if command -v g++ >/dev/null 2>&1; then
-    MINGW_BIN="$(cd "$(dirname "$(command -v g++)")" && pwd)"
-    export PATH="$MINGW_BIN:$PATH"
+# ---------------------------------------------------------------------------
+# Windows: ensure MinGW g++ is on PATH so CMake can find it
+# ---------------------------------------------------------------------------
+if [ "$PLATFORM" = "windows" ]; then
+    if command -v g++ >/dev/null 2>&1; then
+        MINGW_BIN="$(cd "$(dirname "$(command -v g++)")" && pwd)"
+        export PATH="$MINGW_BIN:$PATH"
+    fi
 fi
 
-cmake -B build -G "MinGW Makefiles" \
+# ---------------------------------------------------------------------------
+# Configure & build
+# ---------------------------------------------------------------------------
+cmake -B build -G "$GENERATOR" \
     -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
     -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN_FILE" \
     -DVCPKG_TARGET_TRIPLET="$TRIPLET" \
@@ -28,19 +60,41 @@ cmake -B build -G "MinGW Makefiles" \
 
 cmake --build build -j
 
-EXE="build/test_log.exe"
 if [ ! -f "$EXE" ]; then
     echo "ERROR: $EXE was not built." >&2
     exit 1
 fi
 
-check_missing_dlls() {
-    ldd "$EXE" | awk '/not found/ { print $1 }'
-}
-
-if command -v ldd >/dev/null 2>&1; then
+# ---------------------------------------------------------------------------
+# Windows: verify & auto-fix DLL dependencies
+# ---------------------------------------------------------------------------
+if [ "$PLATFORM" = "windows" ]; then
     echo "Checking DLL dependencies for $EXE..."
-    MISSING=$(check_missing_dlls)
+
+    check_missing_dlls() {
+        # Use objdump instead of ldd: ldd can misreport on MinGW PE binaries
+        if command -v objdump >/dev/null 2>&1; then
+            objdump -p "$EXE" | awk '/DLL Name:/ { print $3 }' | while read -r dll; do
+                # Skip DLLs already present next to the exe or in system32
+                if [ -f "build/$dll" ]; then
+                    continue
+                fi
+                case "$dll" in
+                    KERNEL32.DLL|USER32.DLL|ADVAPI32.DLL|SHELL32.DLL| \
+                    ole32.dll|OLE32.DLL|WS2_32.DLL|msvcrt.dll| \
+                    bcrypt.dll|ucrtbase.dll|api-ms-win-*)
+                        continue
+                        ;;
+                esac
+                # Check whether the DLL is resolvable via the current PATH
+                if ! command -v "$dll" >/dev/null 2>&1; then
+                    echo "$dll"
+                fi
+            done
+        fi
+    }
+
+    MISSING=$(check_missing_dlls || true)
 
     if [ -n "$MISSING" ]; then
         echo "Missing DLLs detected; attempting auto-fix from vcpkg & MinGW..."
@@ -59,7 +113,7 @@ if command -v ldd >/dev/null 2>&1; then
             done
         done
 
-        MISSING=$(check_missing_dlls)
+        MISSING=$(check_missing_dlls || true)
         if [ -n "$MISSING" ]; then
             echo "ERROR: Still missing DLLs:" >&2
             echo "$MISSING" >&2
@@ -67,4 +121,17 @@ if command -v ldd >/dev/null 2>&1; then
         fi
     fi
     echo "All DLL dependencies resolved."
+fi
+
+# ---------------------------------------------------------------------------
+# Linux: optionally report ldd output (informational only)
+# ---------------------------------------------------------------------------
+if [ "$PLATFORM" = "linux" ]; then
+    if command -v ldd >/dev/null 2>&1; then
+        echo "Dependency check for $EXE:"
+        ldd "$EXE" | grep -i "not found" && {
+            echo "ERROR: Missing shared libraries." >&2
+            exit 1
+        } || echo "All shared libraries resolved."
+    fi
 fi

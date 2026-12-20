@@ -9,6 +9,9 @@ find_package(spdlog CONFIG REQUIRED)
 add_executable(test_log main.cpp)
 target_link_libraries(test_log PRIVATE spdlog::spdlog)
 
+# ---------------------------------------------------------------------------
+# Windows-only runtime deployment (vcpkg DLLs + MinGW runtime DLLs)
+# ---------------------------------------------------------------------------
 if(WIN32)
     # Resolve vcpkg installed root even if VCPKG_INSTALLED_DIR wasn't explicitly passed
     set(_vcpkg_installed "${VCPKG_INSTALLED_DIR}")
@@ -59,8 +62,12 @@ if(WIN32)
             )
         endif()
     endif()
+endif()
 
-    # Copy MinGW runtime DLLs alongside the compiler
+# ---------------------------------------------------------------------------
+# MinGW-specific runtime DLLs (only when building with MinGW, not MSVC)
+# ---------------------------------------------------------------------------
+if(MINGW)
     get_filename_component(_mingw_bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
     set(_mingw_runtime_dlls
         "${_mingw_bin}/libgcc_s_seh-1.dll"
@@ -83,3 +90,7 @@ if(WIN32)
         )
     endif()
 endif()
+
+# ---------------------------------------------------------------------------
+# Linux: nothing special needed — binaries link against system/vcpkg libs.
+# ---------------------------------------------------------------------------
