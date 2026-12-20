@@ -1,0 +1,85 @@
+cmake_minimum_required(VERSION 3.16)
+project(test_log CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+find_package(spdlog CONFIG REQUIRED)
+
+add_executable(test_log main.cpp)
+target_link_libraries(test_log PRIVATE spdlog::spdlog)
+
+if(WIN32)
+    # Resolve vcpkg installed root even if VCPKG_INSTALLED_DIR wasn't explicitly passed
+    set(_vcpkg_installed "${VCPKG_INSTALLED_DIR}")
+    if(NOT _vcpkg_installed AND DEFINED _VCPKG_INSTALLED_DIR)
+        set(_vcpkg_installed "${_VCPKG_INSTALLED_DIR}")
+    endif()
+    if(NOT _vcpkg_installed AND DEFINED CMAKE_TOOLCHAIN_FILE)
+        get_filename_component(_tc_dir "${CMAKE_TOOLCHAIN_FILE}" DIRECTORY)
+        get_filename_component(_vcpkg_root "${_tc_dir}/../.." ABSOLUTE)
+        if(EXISTS "${_vcpkg_root}/installed")
+            set(_vcpkg_installed "${_vcpkg_root}/installed")
+        endif()
+    endif()
+
+    if(_vcpkg_installed AND DEFINED VCPKG_TARGET_TRIPLET)
+        set(_rel_bin "${_vcpkg_installed}/${VCPKG_TARGET_TRIPLET}/bin")
+        set(_dbg_bin "${_vcpkg_installed}/${VCPKG_TARGET_TRIPLET}/debug/bin")
+
+        set(_dll_dirs "")
+        if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+            if(EXISTS "${_dbg_bin}")
+                list(APPEND _dll_dirs "${_dbg_bin}")
+            endif()
+            if(EXISTS "${_rel_bin}")
+                list(APPEND _dll_dirs "${_rel_bin}")
+            endif()
+        else()
+            if(EXISTS "${_rel_bin}")
+                list(APPEND _dll_dirs "${_rel_bin}")
+            endif()
+            if(EXISTS "${_dbg_bin}")
+                list(APPEND _dll_dirs "${_dbg_bin}")
+            endif()
+        endif()
+
+        set(_vcpkg_dlls "")
+        foreach(_dir IN LISTS _dll_dirs)
+            file(GLOB _found "${_dir}/*.dll")
+            list(APPEND _vcpkg_dlls ${_found})
+        endforeach()
+
+        if(_vcpkg_dlls)
+            add_custom_command(TARGET test_log POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    ${_vcpkg_dlls}
+                    $<TARGET_FILE_DIR:test_log>
+                COMMENT "Copying vcpkg runtime DLLs (${CMAKE_BUILD_TYPE}) next to test_log.exe"
+            )
+        endif()
+    endif()
+
+    # Copy MinGW runtime DLLs alongside the compiler
+    get_filename_component(_mingw_bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
+    set(_mingw_runtime_dlls
+        "${_mingw_bin}/libgcc_s_seh-1.dll"
+        "${_mingw_bin}/libstdc++-6.dll"
+        "${_mingw_bin}/libwinpthread-1.dll"
+    )
+    set(_existing_mingw_dlls "")
+    foreach(_dll IN LISTS _mingw_runtime_dlls)
+        if(EXISTS "${_dll}")
+            list(APPEND _existing_mingw_dlls "${_dll}")
+        endif()
+    endforeach()
+
+    if(_existing_mingw_dlls)
+        add_custom_command(TARGET test_log POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                ${_existing_mingw_dlls}
+                $<TARGET_FILE_DIR:test_log>
+            COMMENT "Copying MinGW runtime DLLs next to test_log.exe"
+        )
+    endif()
+endif()
