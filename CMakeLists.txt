@@ -4,10 +4,26 @@ project(test_log CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# ---------------------------------------------------------------------------
+# GUI option (default OFF -> CLI build with main.cpp)
+# ---------------------------------------------------------------------------
+option(ENABLE_GUI "Build the wxWidgets GUI target (gui.cpp) instead of the CLI (main.cpp)" OFF)
+
 find_package(spdlog CONFIG REQUIRED)
 
-add_executable(test_log main.cpp)
-target_link_libraries(test_log PRIVATE spdlog::spdlog)
+if(ENABLE_GUI)
+    find_package(wxWidgets CONFIG REQUIRED)
+
+    add_executable(test_log_gui gui.cpp)
+    target_link_libraries(test_log_gui PRIVATE spdlog::spdlog wx::core wx::base)
+
+    set(TARGET_NAME test_log_gui)
+else()
+    add_executable(test_log main.cpp)
+    target_link_libraries(test_log PRIVATE spdlog::spdlog)
+
+    set(TARGET_NAME test_log)
+endif()
 
 # ---------------------------------------------------------------------------
 # Windows-only runtime deployment (vcpkg DLLs + MinGW runtime DLLs)
@@ -54,11 +70,11 @@ if(WIN32)
         endforeach()
 
         if(_vcpkg_dlls)
-            add_custom_command(TARGET test_log POST_BUILD
+            add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
                 COMMAND ${CMAKE_COMMAND} -E copy_if_different
                     ${_vcpkg_dlls}
-                    $<TARGET_FILE_DIR:test_log>
-                COMMENT "Copying vcpkg runtime DLLs (${CMAKE_BUILD_TYPE}) next to test_log.exe"
+                    $<TARGET_FILE_DIR:${TARGET_NAME}>
+                COMMENT "Copying vcpkg runtime DLLs (${CMAKE_BUILD_TYPE}) next to ${TARGET_NAME}.exe"
             )
         endif()
     endif()
@@ -82,11 +98,11 @@ if(MINGW)
     endforeach()
 
     if(_existing_mingw_dlls)
-        add_custom_command(TARGET test_log POST_BUILD
+        add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 ${_existing_mingw_dlls}
-                $<TARGET_FILE_DIR:test_log>
-            COMMENT "Copying MinGW runtime DLLs next to test_log.exe"
+                $<TARGET_FILE_DIR:${TARGET_NAME}>
+            COMMENT "Copying MinGW runtime DLLs next to ${TARGET_NAME}.exe"
         )
     endif()
 endif()

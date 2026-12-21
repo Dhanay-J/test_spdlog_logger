@@ -9,6 +9,35 @@ BUILD_TYPE="${CMAKE_BUILD_TYPE:-Debug}"
 TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
 
 # ---------------------------------------------------------------------------
+# GUI flag: accept --gui or GUI=1 (env). Default: OFF (CLI build)
+# ---------------------------------------------------------------------------
+ENABLE_GUI="${GUI:-0}"
+for arg in "$@"; do
+    case "$arg" in
+        --gui|-g) ENABLE_GUI=1 ;;
+        --no-gui) ENABLE_GUI=0 ;;
+        --help|-h)
+            echo "Usage: $0 [--gui|-g] [--no-gui]"
+            echo "  --gui     Build GUI target (gui.cpp + wxWidgets)"
+            echo "  --no-gui  Build CLI target (main.cpp) [default]"
+            echo "Env: GUI=1 equivalent to --gui"
+            exit 0
+            ;;
+        *)
+            echo "ERROR: Unknown argument: $arg" >&2
+            echo "Try: $0 --help" >&2
+            exit 1
+            ;;
+    esac
+done
+
+if [ "$ENABLE_GUI" = "1" ]; then
+    CMAKE_GUI_OPT="ON"
+else
+    CMAKE_GUI_OPT="OFF"
+fi
+
+# ---------------------------------------------------------------------------
 # Platform detection
 # ---------------------------------------------------------------------------
 case "$(uname -s)" in
@@ -16,13 +45,21 @@ case "$(uname -s)" in
         PLATFORM="linux"
         TRIPLET="${VCPKG_TARGET_TRIPLET:-x64-linux}"
         GENERATOR="Unix Makefiles"
-        EXE="build/test_log"
+        if [ "$ENABLE_GUI" = "1" ]; then
+            EXE="build/test_log_gui"
+        else
+            EXE="build/test_log"
+        fi
         ;;
     MINGW*|MSYS*|CYGWIN*)
         PLATFORM="windows"
         TRIPLET="${VCPKG_TARGET_TRIPLET:-x64-mingw-dynamic}"
         GENERATOR="MinGW Makefiles"
-        EXE="build/test_log.exe"
+        if [ "$ENABLE_GUI" = "1" ]; then
+            EXE="build/test_log_gui.exe"
+        else
+            EXE="build/test_log.exe"
+        fi
         ;;
     *)
         echo "ERROR: Unsupported platform: $(uname -s)" >&2
@@ -51,12 +88,14 @@ fi
 # ---------------------------------------------------------------------------
 # Configure & build
 # ---------------------------------------------------------------------------
+echo "Building with ENABLE_GUI=$CMAKE_GUI_OPT (target: $EXE)"
 cmake -B build -G "$GENERATOR" \
     -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
     -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN_FILE" \
     -DVCPKG_TARGET_TRIPLET="$TRIPLET" \
     -DVCPKG_HOST_TRIPLET="$TRIPLET" \
-    -DVCPKG_APPLOCAL_DEPS=ON
+    -DVCPKG_APPLOCAL_DEPS=ON \
+    -DENABLE_GUI="$CMAKE_GUI_OPT"
 
 cmake --build build -j
 
@@ -72,10 +111,8 @@ if [ "$PLATFORM" = "windows" ]; then
     echo "Checking DLL dependencies for $EXE..."
 
     check_missing_dlls() {
-        # Use objdump instead of ldd: ldd can misreport on MinGW PE binaries
         if command -v objdump >/dev/null 2>&1; then
             objdump -p "$EXE" | awk '/DLL Name:/ { print $3 }' | while read -r dll; do
-                # Skip DLLs already present next to the exe or in system32
                 if [ -f "build/$dll" ]; then
                     continue
                 fi
@@ -86,7 +123,6 @@ if [ "$PLATFORM" = "windows" ]; then
                         continue
                         ;;
                 esac
-                # Check whether the DLL is resolvable via the current PATH
                 if ! command -v "$dll" >/dev/null 2>&1; then
                     echo "$dll"
                 fi
