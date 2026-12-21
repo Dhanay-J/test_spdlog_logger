@@ -75,7 +75,7 @@ case "$(uname -s)" in
         case "$CMAKE_BUILD_MODE" in
             CLI) EXE="build/test_log" ;;
             GUI) EXE="build/test_log_gui" ;;
-            LIB) EXE="build/logger_module.so" ;;
+            LIB) EXE="build/logger_module*.so" ;;
         esac
         ;;
     MINGW*|MSYS*|CYGWIN*)
@@ -85,7 +85,7 @@ case "$(uname -s)" in
         case "$CMAKE_BUILD_MODE" in
             CLI) EXE="build/test_log.exe" ;;
             GUI) EXE="build/test_log_gui.exe" ;;
-            LIB) EXE="build/logger_module.pyd" ;;
+            LIB) EXE="build/logger_module*.pyd" ;;
         esac
         ;;
     *)
@@ -136,9 +136,20 @@ cmake -B build -G "$GENERATOR" \
 
 cmake --build build -j
 
-if [ ! -f "$EXE" ]; then
-    echo "ERROR: $EXE was not built." >&2
-    exit 1
+# Final existence check
+if [ "$CMAKE_BUILD_MODE" = "LIB" ]; then
+    # pybind11 appends the Python ABI tag (e.g. logger_module.cpython-314-x86_64-linux-gnu.so)
+    MATCHED_MODULE="$(ls $EXE 2>/dev/null | head -n 1 || true)"
+    if [ -z "$MATCHED_MODULE" ]; then
+        echo "ERROR: No module matching $EXE was built." >&2
+        exit 1
+    fi
+    EXE="$MATCHED_MODULE"   # keep the real path for later messages
+else
+    if [ ! -f "$EXE" ]; then
+        echo "ERROR: $EXE was not built." >&2
+        exit 1
+    fi
 fi
 
 # ---------------------------------------------------------------------------
