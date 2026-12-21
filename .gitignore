@@ -1,3 +1,4 @@
 build/*
 .vs*
 include/deps/*
+src/assets/*
