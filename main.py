@@ -1,32 +1,34 @@
 import sys
 import tkinter as tk
 from tkinter import scrolledtext
+from pathlib import Path
 
-sys.path.insert(0, "build")
+# Load the compiled extension from build/.
+sys.path.insert(0, str(Path(__file__).resolve().parent / "build"))
 
 import logger_module
 
 
 class LoggerGUI:
-    POLL_INTERVAL = 50       # milliseconds
+
+    POLL_INTERVAL = 50
     MAX_LOGS_PER_POLL = 200
 
     def __init__(self, root: tk.Tk):
         self.root = root
-        self.root.title("spdlog Tkinter Demo")
-        self.root.geometry("640x420")
+
+        self.root.title("C++ Application")
+        self.root.geometry("700x450")
+        self.root.protocol("WM_DELETE_WINDOW", self.close)
 
         self.running = True
         self.poll_job = None
 
-        self.root.protocol("WM_DELETE_WINDOW", self.close)
-
-        # Log output area
+        # Log display
         self.log_area = scrolledtext.ScrolledText(
             root,
             wrap=tk.WORD,
-            state=tk.DISABLED,
-            height=15
+            state=tk.DISABLED
         )
         self.log_area.pack(
             fill=tk.BOTH,
@@ -35,29 +37,29 @@ class LoggerGUI:
             pady=8
         )
 
-        # Input and buttons
-        frame = tk.Frame(root)
-        frame.pack(fill=tk.X, padx=8, pady=(0, 8))
+        # Controls
+        controls = tk.Frame(root)
+        controls.pack(fill=tk.X, padx=8, pady=(0, 8))
 
-        tk.Label(frame, text="Number:").pack(side=tk.LEFT)
+        tk.Label(controls, text="Number:").pack(side=tk.LEFT)
 
-        self.num_entry = tk.Entry(frame, width=10)
+        self.num_entry = tk.Entry(controls, width=12)
         self.num_entry.insert(0, "42")
-        self.num_entry.pack(side=tk.LEFT, padx=(4, 8))
+        self.num_entry.pack(side=tk.LEFT, padx=5)
 
         tk.Button(
-            frame,
+            controls,
             text="Log",
             command=self.on_log
         ).pack(side=tk.LEFT)
 
         tk.Button(
-            frame,
+            controls,
             text="Clear",
             command=self.clear_log
-        ).pack(side=tk.LEFT, padx=(4, 0))
+        ).pack(side=tk.LEFT, padx=5)
 
-        # Initialize the C++ logger.
+        # Initialize C++ logging.
         logger_module.initialize_logging()
 
         # Start polling.
@@ -81,7 +83,6 @@ class LoggerGUI:
         if not self.running:
             return
 
-        # Retrieve messages from the C++ queue.
         messages = logger_module.get_logs(
             self.MAX_LOGS_PER_POLL
         )
@@ -93,22 +94,20 @@ class LoggerGUI:
             self.poll_logs
         )
 
+    def on_log(self):
+        try:
+            number = int(self.num_entry.get())
+        except ValueError:
+            number = 0
+
+        logger_module.log_hello(number)
+
     def clear_log(self):
+        logger_module.clear_logs()
+
         self.log_area.configure(state=tk.NORMAL)
         self.log_area.delete("1.0", tk.END)
         self.log_area.configure(state=tk.DISABLED)
-
-        logger_module.clear_logs()
-
-    def on_log(self):
-        try:
-            num = int(self.num_entry.get())
-        except ValueError:
-            num = 0
-
-        # C++ logs are added to the queue.
-        # The next polling cycle displays them.
-        logger_module.log_hello(num)
 
     def close(self):
         self.running = False

@@ -17,31 +17,54 @@ endif()
 
 find_package(spdlog CONFIG REQUIRED)
 
+# Shared include directory for app headers (app/application.hpp, app/log_queue.hpp)
+set(APP_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include")
+
 if(BUILD_MODE STREQUAL "CLI")
-    add_executable(test_log main.cpp)
+    add_executable(test_log
+        src/main.cpp
+        src/log_queue.cpp
+    )
+    target_include_directories(test_log PRIVATE "${APP_INCLUDE_DIR}")
     target_link_libraries(test_log PRIVATE spdlog::spdlog)
     set(TARGET_NAME test_log)
-    set(TARGET_IS_MODULE FALSE)
 
 elseif(BUILD_MODE STREQUAL "GUI")
-    find_package(wxWidgets CONFIG REQUIRED)
-    add_executable(test_log_gui gui.cpp)
-    target_link_libraries(test_log_gui PRIVATE spdlog::spdlog wx::core wx::base)
+    # Find wxWidgets (requires wxWidgets-dev installed on Linux)
+    find_package(wxWidgets REQUIRED COMPONENTS core base)
+    
+    # Include wxWidgets macros
+    include(${wxWidgets_USE_FILE})
+
+    add_executable(test_log_gui
+        src/gui.cpp
+        src/log_queue.cpp
+    )
+    
+    target_include_directories(test_log_gui PRIVATE "${APP_INCLUDE_DIR}")
+    
+    target_link_libraries(test_log_gui PRIVATE
+        spdlog::spdlog
+        ${wxWidgets_LIBRARIES}
+    )
+    
     set(TARGET_NAME test_log_gui)
-    set(TARGET_IS_MODULE FALSE)
+
 
 elseif(BUILD_MODE STREQUAL "LIB")
     find_package(pybind11 CONFIG REQUIRED)
-    pybind11_add_module(logger_module logger_module.cpp)
+    pybind11_add_module(logger_module
+        python/bindings.cpp
+        src/log_queue.cpp
+        src/application.cpp
+    )
+    target_include_directories(logger_module PRIVATE "${APP_INCLUDE_DIR}")
     target_link_libraries(logger_module PRIVATE spdlog::spdlog)
     set(TARGET_NAME logger_module)
-    set(TARGET_IS_MODULE TRUE)
 endif()
 
 # ---------------------------------------------------------------------------
 # Windows-only runtime deployment (vcpkg DLLs + MinGW runtime DLLs)
-# Skipped for LIB mode on Linux; still applied on Windows so the .pyd can
-# be imported by Python.
 # ---------------------------------------------------------------------------
 if(WIN32)
     set(_vcpkg_installed "${VCPKG_INSTALLED_DIR}")
@@ -120,7 +143,3 @@ if(MINGW)
         )
     endif()
 endif()
-
-# ---------------------------------------------------------------------------
-# Linux: nothing special needed — binaries/modules link against system/vcpkg libs.
-# ---------------------------------------------------------------------------

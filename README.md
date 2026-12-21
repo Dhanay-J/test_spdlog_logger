@@ -30,3 +30,10 @@ BUILD_MODE=3 ./build.sh
 ## Deps
 * cmake
 * vcpkg
+
+
+## Known issues :
+1. Unable to initialize GTK in linux : "Error: Unable to initialize GTK+, is DISPLAY set properly?"
+    * Fix : "GDK_BACKEND=x11 ./build/test_log_gui"
+
+    

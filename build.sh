@@ -139,12 +139,13 @@ cmake --build build -j
 # Final existence check
 if [ "$CMAKE_BUILD_MODE" = "LIB" ]; then
     # pybind11 appends the Python ABI tag (e.g. logger_module.cpython-314-x86_64-linux-gnu.so)
+    # shellcheck disable=SC2086
     MATCHED_MODULE="$(ls $EXE 2>/dev/null | head -n 1 || true)"
     if [ -z "$MATCHED_MODULE" ]; then
         echo "ERROR: No module matching $EXE was built." >&2
         exit 1
     fi
-    EXE="$MATCHED_MODULE"   # keep the real path for later messages
+    EXE="$MATCHED_MODULE"
 else
     if [ ! -f "$EXE" ]; then
         echo "ERROR: $EXE was not built." >&2
@@ -202,7 +203,7 @@ if [ "$PLATFORM" = "windows" ]; then
         for dll in $MISSING; do
             for dir in "${SEARCH_DIRS[@]}"; do
                 if [ -n "$dir" ] && [ -f "$dir/$dll" ]; then
-                    cp -u "$dir/$dll" "build/"
+                    cp -f "$dir/$dll" "build/"
                     echo "  Copied $dll from $dir"
                     break
                 fi
