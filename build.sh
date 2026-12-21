@@ -146,6 +146,9 @@ if [ "$CMAKE_BUILD_MODE" = "LIB" ]; then
         exit 1
     fi
     EXE="$MATCHED_MODULE"
+    echo "Generating Python type stubs..."
+    chmod +x python_stub_gen.sh
+    ./python_stub_gen.sh
 else
     if [ ! -f "$EXE" ]; then
         echo "ERROR: $EXE was not built." >&2
