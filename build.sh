@@ -9,33 +9,60 @@ BUILD_TYPE="${CMAKE_BUILD_TYPE:-Debug}"
 TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
 
 # ---------------------------------------------------------------------------
-# GUI flag: accept --gui or GUI=1 (env). Default: OFF (CLI build)
+# Build mode: 1=CLI, 2=GUI, 3=dynamic lib (pybind11)
+# Default: 1 (CLI). Can also be set via BUILD_MODE env var.
 # ---------------------------------------------------------------------------
-ENABLE_GUI="${GUI:-0}"
-for arg in "$@"; do
-    case "$arg" in
-        --gui|-g) ENABLE_GUI=1 ;;
-        --no-gui) ENABLE_GUI=0 ;;
+BUILD_MODE="${BUILD_MODE:-1}"
+
+usage() {
+    echo "Usage: $0 [--build|-b <1|2|3>] [--help|-h]"
+    echo "  -b, --build <mode>   Select build mode:"
+    echo "                         1 = CLI executable   (main.cpp)          [default]"
+    echo "                         2 = GUI executable   (gui.cpp + wxWidgets)"
+    echo "                         3 = Dynamic library  (logger_module.cpp + pybind11)"
+    echo "  -h, --help           Show this help"
+    echo "Env: BUILD_MODE=<1|2|3> equivalent to --build"
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --build|-b)
+            if [[ $# -lt 2 ]]; then
+                echo "ERROR: --build requires a value (1, 2, or 3)" >&2
+                usage
+                exit 1
+            fi
+            BUILD_MODE="$2"
+            shift 2
+            ;;
+        --build=*)
+            BUILD_MODE="${1#*=}"
+            shift
+            ;;
         --help|-h)
-            echo "Usage: $0 [--gui|-g] [--no-gui]"
-            echo "  --gui     Build GUI target (gui.cpp + wxWidgets)"
-            echo "  --no-gui  Build CLI target (main.cpp) [default]"
-            echo "Env: GUI=1 equivalent to --gui"
+            usage
             exit 0
             ;;
         *)
-            echo "ERROR: Unknown argument: $arg" >&2
-            echo "Try: $0 --help" >&2
+            echo "ERROR: Unknown argument: $1" >&2
+            usage
             exit 1
             ;;
     esac
 done
 
-if [ "$ENABLE_GUI" = "1" ]; then
-    CMAKE_GUI_OPT="ON"
-else
-    CMAKE_GUI_OPT="OFF"
-fi
+# ---------------------------------------------------------------------------
+# Map numeric mode -> CMake BUILD_MODE string
+# ---------------------------------------------------------------------------
+case "$BUILD_MODE" in
+    1) CMAKE_BUILD_MODE="CLI" ;;
+    2) CMAKE_BUILD_MODE="GUI" ;;
+    3) CMAKE_BUILD_MODE="LIB" ;;
+    *)
+        echo "ERROR: Invalid build mode: $BUILD_MODE (expected 1, 2, or 3)" >&2
+        exit 1
+        ;;
+esac
 
 # ---------------------------------------------------------------------------
 # Platform detection
@@ -45,21 +72,21 @@ case "$(uname -s)" in
         PLATFORM="linux"
         TRIPLET="${VCPKG_TARGET_TRIPLET:-x64-linux}"
         GENERATOR="Unix Makefiles"
-        if [ "$ENABLE_GUI" = "1" ]; then
-            EXE="build/test_log_gui"
-        else
-            EXE="build/test_log"
-        fi
+        case "$CMAKE_BUILD_MODE" in
+            CLI) EXE="build/test_log" ;;
+            GUI) EXE="build/test_log_gui" ;;
+            LIB) EXE="build/logger_module.so" ;;
+        esac
         ;;
     MINGW*|MSYS*|CYGWIN*)
         PLATFORM="windows"
         TRIPLET="${VCPKG_TARGET_TRIPLET:-x64-mingw-dynamic}"
         GENERATOR="MinGW Makefiles"
-        if [ "$ENABLE_GUI" = "1" ]; then
-            EXE="build/test_log_gui.exe"
-        else
-            EXE="build/test_log.exe"
-        fi
+        case "$CMAKE_BUILD_MODE" in
+            CLI) EXE="build/test_log.exe" ;;
+            GUI) EXE="build/test_log_gui.exe" ;;
+            LIB) EXE="build/logger_module.pyd" ;;
+        esac
         ;;
     *)
         echo "ERROR: Unsupported platform: $(uname -s)" >&2
@@ -88,20 +115,42 @@ fi
 # ---------------------------------------------------------------------------
 # Configure & build
 # ---------------------------------------------------------------------------
-echo "Building with ENABLE_GUI=$CMAKE_GUI_OPT (target: $EXE)"
+echo "Building with BUILD_MODE=$CMAKE_BUILD_MODE (mode=$BUILD_MODE, target: $EXE)"
+
+# Reconfigure cleanly when mode changes (BUILD_MODE is a cache variable)
+if [ -f build/CMakeCache.txt ]; then
+    CACHED_MODE="$(grep -E '^BUILD_MODE:STRING=' build/CMakeCache.txt | cut -d= -f2 || true)"
+    if [ "$CACHED_MODE" != "$CMAKE_BUILD_MODE" ]; then
+        echo "Build mode changed ($CACHED_MODE -> $CMAKE_BUILD_MODE); cleaning build/ ..."
+        rm -rf build
+    fi
+fi
+
 cmake -B build -G "$GENERATOR" \
     -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
     -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN_FILE" \
     -DVCPKG_TARGET_TRIPLET="$TRIPLET" \
     -DVCPKG_HOST_TRIPLET="$TRIPLET" \
     -DVCPKG_APPLOCAL_DEPS=ON \
-    -DENABLE_GUI="$CMAKE_GUI_OPT"
+    -DBUILD_MODE="$CMAKE_BUILD_MODE"
 
 cmake --build build -j
 
 if [ ! -f "$EXE" ]; then
     echo "ERROR: $EXE was not built." >&2
     exit 1
+fi
+
+# ---------------------------------------------------------------------------
+# LIB mode: nothing to run/check further on Linux; on Windows we still want
+# DLLs next to the .pyd so Python can import it.
+# ---------------------------------------------------------------------------
+if [ "$CMAKE_BUILD_MODE" = "LIB" ]; then
+    echo "Dynamic library built: $EXE"
+    if [ "$PLATFORM" = "linux" ]; then
+        echo "Import it from Python with:"
+        echo "  import sys; sys.path.insert(0, 'build'); import logger_module"
+    fi
 fi
 
 # ---------------------------------------------------------------------------
@@ -160,9 +209,9 @@ if [ "$PLATFORM" = "windows" ]; then
 fi
 
 # ---------------------------------------------------------------------------
-# Linux: optionally report ldd output (informational only)
+# Linux: informational ldd check (only for executables, not the .so module)
 # ---------------------------------------------------------------------------
-if [ "$PLATFORM" = "linux" ]; then
+if [ "$PLATFORM" = "linux" ] && [ "$CMAKE_BUILD_MODE" != "LIB" ]; then
     if command -v ldd >/dev/null 2>&1; then
         echo "Dependency check for $EXE:"
         ldd "$EXE" | grep -i "not found" && {

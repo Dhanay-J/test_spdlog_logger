@@ -5,31 +5,45 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # ---------------------------------------------------------------------------
-# GUI option (default OFF -> CLI build with main.cpp)
+# Build mode: CLI | GUI | LIB
+# Default: CLI
 # ---------------------------------------------------------------------------
-option(ENABLE_GUI "Build the wxWidgets GUI target (gui.cpp) instead of the CLI (main.cpp)" OFF)
+set(BUILD_MODE "CLI" CACHE STRING "Build mode: CLI, GUI, or LIB")
+set_property(CACHE BUILD_MODE PROPERTY STRINGS CLI GUI LIB)
+
+if(NOT BUILD_MODE MATCHES "^(CLI|GUI|LIB)$")
+    message(FATAL_ERROR "BUILD_MODE must be CLI, GUI, or LIB (got: '${BUILD_MODE}')")
+endif()
 
 find_package(spdlog CONFIG REQUIRED)
 
-if(ENABLE_GUI)
-    find_package(wxWidgets CONFIG REQUIRED)
-
-    add_executable(test_log_gui gui.cpp)
-    target_link_libraries(test_log_gui PRIVATE spdlog::spdlog wx::core wx::base)
-
-    set(TARGET_NAME test_log_gui)
-else()
+if(BUILD_MODE STREQUAL "CLI")
     add_executable(test_log main.cpp)
     target_link_libraries(test_log PRIVATE spdlog::spdlog)
-
     set(TARGET_NAME test_log)
+    set(TARGET_IS_MODULE FALSE)
+
+elseif(BUILD_MODE STREQUAL "GUI")
+    find_package(wxWidgets CONFIG REQUIRED)
+    add_executable(test_log_gui gui.cpp)
+    target_link_libraries(test_log_gui PRIVATE spdlog::spdlog wx::core wx::base)
+    set(TARGET_NAME test_log_gui)
+    set(TARGET_IS_MODULE FALSE)
+
+elseif(BUILD_MODE STREQUAL "LIB")
+    find_package(pybind11 CONFIG REQUIRED)
+    pybind11_add_module(logger_module logger_module.cpp)
+    target_link_libraries(logger_module PRIVATE spdlog::spdlog)
+    set(TARGET_NAME logger_module)
+    set(TARGET_IS_MODULE TRUE)
 endif()
 
 # ---------------------------------------------------------------------------
 # Windows-only runtime deployment (vcpkg DLLs + MinGW runtime DLLs)
+# Skipped for LIB mode on Linux; still applied on Windows so the .pyd can
+# be imported by Python.
 # ---------------------------------------------------------------------------
 if(WIN32)
-    # Resolve vcpkg installed root even if VCPKG_INSTALLED_DIR wasn't explicitly passed
     set(_vcpkg_installed "${VCPKG_INSTALLED_DIR}")
     if(NOT _vcpkg_installed AND DEFINED _VCPKG_INSTALLED_DIR)
         set(_vcpkg_installed "${_VCPKG_INSTALLED_DIR}")
@@ -74,7 +88,7 @@ if(WIN32)
                 COMMAND ${CMAKE_COMMAND} -E copy_if_different
                     ${_vcpkg_dlls}
                     $<TARGET_FILE_DIR:${TARGET_NAME}>
-                COMMENT "Copying vcpkg runtime DLLs (${CMAKE_BUILD_TYPE}) next to ${TARGET_NAME}.exe"
+                COMMENT "Copying vcpkg runtime DLLs (${CMAKE_BUILD_TYPE}) next to ${TARGET_NAME}"
             )
         endif()
     endif()
@@ -102,11 +116,11 @@ if(MINGW)
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 ${_existing_mingw_dlls}
                 $<TARGET_FILE_DIR:${TARGET_NAME}>
-            COMMENT "Copying MinGW runtime DLLs next to ${TARGET_NAME}.exe"
+            COMMENT "Copying MinGW runtime DLLs next to ${TARGET_NAME}"
         )
     endif()
 endif()
 
 # ---------------------------------------------------------------------------
-# Linux: nothing special needed — binaries link against system/vcpkg libs.
+# Linux: nothing special needed — binaries/modules link against system/vcpkg libs.
 # ---------------------------------------------------------------------------
