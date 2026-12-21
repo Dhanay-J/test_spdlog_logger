@@ -1,151 +1,165 @@
 #include "app/log_queue.hpp"
 #include <spdlog/spdlog.h>
-#include <wx/wx.h>
+#include "raylib.h"
 #include <string>
 #include <vector>
-#include <algorithm>
+#include <sstream>
+#include <cmath> // Add this for fmod()
 
 // ---------------------------------------------------------------------------
-// Custom Log Text Control
+// Raylib GUI Logger
 // ---------------------------------------------------------------------------
-class LogTextCtrl : public wxTextCtrl
+
+int main()
 {
-public:
-    LogTextCtrl(wxWindow *parent, wxWindowID id, const wxString &value = wxEmptyString,
-                const wxPoint &pos = wxDefaultPosition, const wxSize &size = wxDefaultSize,
-                long style = wxTE_MULTILINE | wxTE_READONLY | wxHSCROLL)
-        : wxTextCtrl(parent, id, value, pos, size, style)
+    // Ensure shared logging state exists
+    initialize_logging();
+
+    // Window dimensions
+    const int screenWidth = 900;
+    const int screenHeight = 600;
+
+    InitWindow(screenWidth, screenHeight, "spdlog Raylib Demo");
+    SetTargetFPS(60);
+
+    // UI State
+    char numBuffer[256] = "42";
+    std::vector<std::string> logMessages;
+    size_t droppedCount = 0;
+
+    // Scroll offset for log display
+    float scrollOffset = 0.0f;
+    const int logAreaY = 50;
+    const int logAreaHeight = screenHeight - 150;
+    const int lineHeight = 20;
+
+    while (!WindowShouldClose())
     {
-    }
-
-    void AppendLogs(const std::vector<std::string> &messages)
-    {
-        if (messages.empty())
-            return;
-
-        // Freeze to prevent flickering during bulk updates
-        Freeze();
-
-        for (const auto &msg : messages)
+        // Drain logs from C++ queue
+        auto newMessages = get_logs(200);
+        if (!newMessages.empty())
         {
-            // Convert std::string to wxString (UTF-8 safe)
-            AppendText(wxString::FromUTF8(msg.c_str()));
-        }
-
-        // Scroll to bottom
-        ShowPosition(GetLastPosition());
-
-        Thaw();
-    }
-};
-
-// ---------------------------------------------------------------------------
-// Main Frame
-// ---------------------------------------------------------------------------
-class LoggerFrame : public wxFrame
-{
-public:
-    LoggerFrame()
-        : wxFrame(nullptr, wxID_ANY, "spdlog wxWidgets Demo", wxDefaultPosition, wxSize(900, 600))
-    {
-        // Ensure shared logging state exists
-        initialize_logging();
-
-        // Create a panel to hold controls
-        wxPanel *panel = new wxPanel(this);
-        wxBoxSizer *mainSizer = new wxBoxSizer(wxVERTICAL);
-
-        // --- Log Display Area ---
-        m_logCtrl = new LogTextCtrl(panel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxTE_MULTILINE | wxTE_READONLY | wxHSCROLL);
-        mainSizer->Add(m_logCtrl, 1, wxEXPAND | wxALL, 5);
-
-        // --- Controls Area ---
-        wxBoxSizer *controlSizer = new wxBoxSizer(wxHORIZONTAL);
-
-        controlSizer->Add(new wxStaticText(panel, wxID_ANY, "Number:"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 5);
-
-        m_numEntry = new wxTextCtrl(panel, wxID_ANY, "42", wxDefaultPosition, wxSize(100, -1));
-        controlSizer->Add(m_numEntry, 0, wxRIGHT, 5);
-
-        wxButton *logBtn = new wxButton(panel, wxID_ANY, "Log");
-        controlSizer->Add(logBtn, 0, wxRIGHT, 5);
-        logBtn->Bind(wxEVT_BUTTON, &LoggerFrame::OnLog, this);
-
-        wxButton *clearBtn = new wxButton(panel, wxID_ANY, "Clear");
-        controlSizer->Add(clearBtn, 0, wxRIGHT, 5);
-        clearBtn->Bind(wxEVT_BUTTON, &LoggerFrame::OnClear, this);
-
-        m_droppedLabel = new wxStaticText(panel, wxID_ANY, "Dropped: 0");
-        controlSizer->Add(m_droppedLabel, 0, wxALIGN_CENTER_VERTICAL);
-
-        mainSizer->Add(controlSizer, 0, wxEXPAND | wxALL, 5);
-
-        panel->SetSizer(mainSizer);
-
-        // Start a timer to poll logs from C++ queue
-        m_timer = new wxTimer(this);
-        Bind(wxEVT_TIMER, &LoggerFrame::OnTimer, this);
-        m_timer->Start(50); // Poll every 50ms
-    }
-
-private:
-    void OnTimer(wxTimerEvent &event)
-    {
-        // Drain up to 200 messages per tick
-        auto messages = get_logs(200);
-        if (!messages.empty())
-        {
-            m_logCtrl->AppendLogs(messages);
+            for (const auto &msg : newMessages)
+            {
+                logMessages.push_back(msg);
+            }
+            // Auto-scroll to bottom when new messages arrive
+            scrollOffset = static_cast<float>(std::max(0, static_cast<int>(logMessages.size()) * lineHeight - logAreaHeight));
         }
 
         // Update dropped count
-        size_t dropped = get_dropped_count();
-        m_droppedLabel->SetLabel(wxString::Format("Dropped: %zu", dropped));
-    }
+        droppedCount = get_dropped_count();
 
-    void OnLog(wxCommandEvent &event)
-    {
-        wxString text = m_numEntry->GetValue();
-        int num = 0;
-        try
+        BeginDrawing();
+        ClearBackground(RAYWHITE);
+
+        // Title
+        DrawText("spdlog Raylib Demo", 10, 10, 20, DARKGRAY);
+
+        // Log Display Area
+        DrawRectangle(10, logAreaY, screenWidth - 20, logAreaHeight, LIGHTGRAY);
+
+        // Calculate visible range based on scroll
+        int startLine = static_cast<int>(scrollOffset / lineHeight);
+        int endLine = std::min(static_cast<int>(logMessages.size()), startLine + (logAreaHeight / lineHeight) + 1);
+
+        for (int i = startLine; i < endLine && i < static_cast<int>(logMessages.size()); ++i)
         {
-            num = std::stoi(text.ToStdString());
+            // Fix: Use fmod() for floating-point modulo
+            int yPos = logAreaY + 5 + (i - startLine) * lineHeight - static_cast<int>(fmod(scrollOffset, lineHeight));
+            DrawText(logMessages[i].c_str(), 15, yPos, 16, BLACK);
         }
-        catch (...)
+
+        // Scrollbar
+        if (static_cast<int>(logMessages.size()) * lineHeight > logAreaHeight)
         {
-            num = 0;
+            float scrollbarHeight = static_cast<float>(logAreaHeight) * logAreaHeight /
+                                    (static_cast<float>(logMessages.size()) * lineHeight);
+            float scrollbarY = logAreaY + (scrollOffset / (static_cast<float>(logMessages.size()) * lineHeight)) * logAreaHeight;
+            DrawRectangle(screenWidth - 20, scrollbarY, 10, scrollbarHeight, GRAY);
         }
-        log_hello(num);
+
+        // Controls Area
+        DrawRectangle(10, screenHeight - 90, screenWidth - 20, 80, LIGHTGRAY);
+
+        // Label
+        DrawText("Number:", 20, screenHeight - 75, 16, BLACK);
+
+        // Text input box
+        DrawRectangle(100, screenHeight - 80, 100, 25, WHITE);
+        DrawRectangleLines(100, screenHeight - 80, 100, 25, BLACK);
+        DrawText(numBuffer, 105, screenHeight - 77, 16, BLACK);
+
+        // Log button
+        Rectangle logBtn = {220, screenHeight - 80, 80, 25};
+        DrawRectangleRec(logBtn, GREEN);
+        DrawText("Log", 235, screenHeight - 75, 16, WHITE);
+
+        // Clear button
+        Rectangle clearBtn = {320, screenHeight - 80, 80, 25};
+        DrawRectangleRec(clearBtn, RED);
+        DrawText("Clear", 330, screenHeight - 75, 16, WHITE);
+
+        // Dropped count
+        std::string droppedText = "Dropped: " + std::to_string(droppedCount);
+        DrawText(droppedText.c_str(), 420, screenHeight - 75, 16, BLACK);
+
+        EndDrawing();
+
+        // Handle mouse clicks
+        Vector2 mousePoint = GetMousePosition();
+
+        // Log button click
+        if (CheckCollisionPointRec(mousePoint, logBtn) && IsMouseButtonReleased(MOUSE_LEFT_BUTTON))
+        {
+            int num = 0;
+            try
+            {
+                num = std::stoi(numBuffer);
+            }
+            catch (...)
+            {
+                num = 0;
+            }
+            log_hello(num);
+        }
+
+        // Clear button click
+        if (CheckCollisionPointRec(mousePoint, clearBtn) && IsMouseButtonReleased(MOUSE_LEFT_BUTTON))
+        {
+            clear_logs();
+            logMessages.clear();
+            scrollOffset = 0.0f;
+        }
+
+        // Text input handling (simple character input)
+        int key = GetCharPressed();
+        while (key > 0)
+        {
+            if ((key >= 32) && (key <= 125) && (strlen(numBuffer) < 255))
+            {
+                strcat(numBuffer, TextFormat("%c", key));
+            }
+            key = GetCharPressed();
+        }
+
+        // Backspace
+        if (IsKeyPressed(KEY_BACKSPACE) && strlen(numBuffer) > 0)
+        {
+            numBuffer[strlen(numBuffer) - 1] = '\0';
+        }
+
+        // Mouse wheel scrolling
+        float wheel = GetMouseWheelMove();
+        if (wheel != 0)
+        {
+            scrollOffset -= wheel * lineHeight * 3;
+            scrollOffset = std::max(0.0f, scrollOffset);
+            float maxScroll = std::max(0.0f, static_cast<float>(logMessages.size()) * lineHeight - logAreaHeight);
+            scrollOffset = std::min(scrollOffset, maxScroll);
+        }
     }
 
-    void OnClear(wxCommandEvent &event)
-    {
-        clear_logs();
-        m_logCtrl->Clear();
-        m_droppedLabel->SetLabel("Dropped: 0");
-    }
-
-    LogTextCtrl *m_logCtrl;
-    wxTextCtrl *m_numEntry;
-    wxStaticText *m_droppedLabel;
-    wxTimer *m_timer;
-};
-
-// ---------------------------------------------------------------------------
-// Application Class
-// ---------------------------------------------------------------------------
-class LoggerApp : public wxApp
-{
-public:
-    bool OnInit() override
-    {
-        LoggerFrame *frame = new LoggerFrame();
-        frame->Show(true);
-        return true;
-    }
-};
-
-// ---------------------------------------------------------------------------
-// Main Entry Point
-// ---------------------------------------------------------------------------
-wxIMPLEMENT_APP(LoggerApp);
+    CloseWindow();
+    return 0;
+}

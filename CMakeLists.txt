@@ -1,6 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
 project(test_log CXX)
-
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -30,26 +29,31 @@ if(BUILD_MODE STREQUAL "CLI")
     set(TARGET_NAME test_log)
 
 elseif(BUILD_MODE STREQUAL "GUI")
-    # Find wxWidgets (requires wxWidgets-dev installed on Linux)
-    find_package(wxWidgets REQUIRED COMPONENTS core base)
-    
-    # Include wxWidgets macros
-    include(${wxWidgets_USE_FILE})
+    # raylib
+    find_package(raylib 5.5 QUIET)
+    if(NOT raylib_FOUND)
+        include(FetchContent)
+        set(RAYLIB_VERSION 5.5)
+        FetchContent_Declare(
+            raylib
+            URL https://github.com/raysan5/raylib/archive/refs/tags/${RAYLIB_VERSION}.tar.gz
+            DOWNLOAD_EXTRACT_TIMESTAMP OFF
+        )
+        set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+        set(BUILD_GAMES OFF CACHE BOOL "" FORCE)
+        FetchContent_MakeAvailable(raylib)
+    endif()
 
     add_executable(test_log_gui
         src/gui.cpp
         src/log_queue.cpp
     )
-    
     target_include_directories(test_log_gui PRIVATE "${APP_INCLUDE_DIR}")
-    
     target_link_libraries(test_log_gui PRIVATE
         spdlog::spdlog
-        ${wxWidgets_LIBRARIES}
+        raylib
     )
-    
     set(TARGET_NAME test_log_gui)
-
 
 elseif(BUILD_MODE STREQUAL "LIB")
     find_package(pybind11 CONFIG REQUIRED)
@@ -82,7 +86,6 @@ if(WIN32)
     if(_vcpkg_installed AND DEFINED VCPKG_TARGET_TRIPLET)
         set(_rel_bin "${_vcpkg_installed}/${VCPKG_TARGET_TRIPLET}/bin")
         set(_dbg_bin "${_vcpkg_installed}/${VCPKG_TARGET_TRIPLET}/debug/bin")
-
         set(_dll_dirs "")
         if(CMAKE_BUILD_TYPE STREQUAL "Debug")
             if(EXISTS "${_dbg_bin}")
@@ -109,8 +112,8 @@ if(WIN32)
         if(_vcpkg_dlls)
             add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
                 COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                    ${_vcpkg_dlls}
-                    $<TARGET_FILE_DIR:${TARGET_NAME}>
+                ${_vcpkg_dlls}
+                $<TARGET_FILE_DIR:${TARGET_NAME}>
                 COMMENT "Copying vcpkg runtime DLLs (${CMAKE_BUILD_TYPE}) next to ${TARGET_NAME}"
             )
         endif()
@@ -137,8 +140,8 @@ if(MINGW)
     if(_existing_mingw_dlls)
         add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                ${_existing_mingw_dlls}
-                $<TARGET_FILE_DIR:${TARGET_NAME}>
+            ${_existing_mingw_dlls}
+            $<TARGET_FILE_DIR:${TARGET_NAME}>
             COMMENT "Copying MinGW runtime DLLs next to ${TARGET_NAME}"
         )
     endif()

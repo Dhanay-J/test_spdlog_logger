@@ -1,9 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
-
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
-rm -rf build && mkdir -p build
+
+# Only clean if build directory doesn't exist or CMakeCache is missing
+if [ ! -d "build" ] || [ ! -f "build/CMakeCache.txt" ]; then
+    rm -rf build
+    mkdir -p build
+else
+    echo "Using existing build directory (incremental build)"
+fi
+
 VCPKG_ROOT="${VCPKG_ROOT:-$HOME/vcpkg}"
 BUILD_TYPE="${CMAKE_BUILD_TYPE:-Debug}"
 TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
@@ -18,7 +25,7 @@ usage() {
     echo "Usage: $0 [--build|-b <1|2|3>] [--help|-h]"
     echo "  -b, --build <mode>   Select build mode:"
     echo "                         1 = CLI executable   (main.cpp)          [default]"
-    echo "                         2 = GUI executable   (gui.cpp + wxWidgets)"
+    echo "                         2 = GUI executable   (gui.cpp + raylib)"
     echo "                         3 = Dynamic library  (logger_module.cpp + pybind11)"
     echo "  -h, --help           Show this help"
     echo "Env: BUILD_MODE=<1|2|3> equivalent to --build"
@@ -86,6 +93,16 @@ case "$(uname -s)" in
             CLI) EXE="build/test_log.exe" ;;
             GUI) EXE="build/test_log_gui.exe" ;;
             LIB) EXE="build/logger_module*.pyd" ;;
+        esac
+        ;;
+    Darwin*)
+        PLATFORM="macos"
+        TRIPLET="${VCPKG_TARGET_TRIPLET:-x64-osx}"
+        GENERATOR="Unix Makefiles"
+        case "$CMAKE_BUILD_MODE" in
+            CLI) EXE="build/test_log" ;;
+            GUI) EXE="build/test_log_gui" ;;
+            LIB) EXE="build/logger_module*.dylib" ;;
         esac
         ;;
     *)
@@ -173,7 +190,6 @@ fi
 # ---------------------------------------------------------------------------
 if [ "$PLATFORM" = "windows" ]; then
     echo "Checking DLL dependencies for $EXE..."
-
     check_missing_dlls() {
         if command -v objdump >/dev/null 2>&1; then
             objdump -p "$EXE" | awk '/DLL Name:/ { print $3 }' | while read -r dll; do
@@ -195,7 +211,6 @@ if [ "$PLATFORM" = "windows" ]; then
     }
 
     MISSING=$(check_missing_dlls || true)
-
     if [ -n "$MISSING" ]; then
         echo "Missing DLLs detected; attempting auto-fix from vcpkg & MinGW..."
         SEARCH_DIRS=(
@@ -212,7 +227,6 @@ if [ "$PLATFORM" = "windows" ]; then
                 fi
             done
         done
-
         MISSING=$(check_missing_dlls || true)
         if [ -n "$MISSING" ]; then
             echo "ERROR: Still missing DLLs:" >&2
@@ -224,12 +238,18 @@ if [ "$PLATFORM" = "windows" ]; then
 fi
 
 # ---------------------------------------------------------------------------
-# Linux: informational ldd check (only for executables, not the .so module)
+# Linux/macOS: informational ldd/otool check (only for executables, not the .so/.dylib module)
 # ---------------------------------------------------------------------------
-if [ "$PLATFORM" = "linux" ] && [ "$CMAKE_BUILD_MODE" != "LIB" ]; then
-    if command -v ldd >/dev/null 2>&1; then
+if [ "$CMAKE_BUILD_MODE" != "LIB" ]; then
+    if [ "$PLATFORM" = "linux" ] && command -v ldd >/dev/null 2>&1; then
         echo "Dependency check for $EXE:"
         ldd "$EXE" | grep -i "not found" && {
+            echo "ERROR: Missing shared libraries." >&2
+            exit 1
+        } || echo "All shared libraries resolved."
+    elif [ "$PLATFORM" = "macos" ] && command -v otool >/dev/null 2>&1; then
+        echo "Dependency check for $EXE:"
+        otool -L "$EXE" | grep -i "not found" && {
             echo "ERROR: Missing shared libraries." >&2
             exit 1
         } || echo "All shared libraries resolved."
