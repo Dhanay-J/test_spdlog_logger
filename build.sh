@@ -3,7 +3,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
-
+rm -rf build && mkdir -p build
 VCPKG_ROOT="${VCPKG_ROOT:-$HOME/vcpkg}"
 BUILD_TYPE="${CMAKE_BUILD_TYPE:-Debug}"
 TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
