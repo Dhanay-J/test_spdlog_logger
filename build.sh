@@ -164,8 +164,15 @@ if [ "$CMAKE_BUILD_MODE" = "LIB" ]; then
     fi
     EXE="$MATCHED_MODULE"
     echo "Generating Python type stubs..."
-    chmod +x python_stub_gen.sh
-    ./python_stub_gen.sh
+    BUILD_DIR="build"
+    if [ -z "${PYTHON:-}" ] && [ -f "$BUILD_DIR/python_interpreter.txt" ]; then
+        # strip trailing CR (CMake on Windows may write CRLF)
+        PYTHON="$(tr -d '\r' < "$BUILD_DIR/python_interpreter.txt")"
+    fi
+    PY="${PYTHON:-python3}"
+    if ! "$PY" python_stub_gen.py; then
+        echo "WARNING: stub generation failed (module built OK)." >&2
+    fi
 else
     if [ ! -f "$EXE" ]; then
         echo "ERROR: $EXE was not built." >&2

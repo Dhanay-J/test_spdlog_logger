@@ -56,7 +56,33 @@ elseif(BUILD_MODE STREQUAL "GUI")
     set(TARGET_NAME test_log_gui)
 
 elseif(BUILD_MODE STREQUAL "LIB")
-    find_package(pybind11 CONFIG REQUIRED)
+    # -----------------------------------------------------------------------
+    # pybind11: try vcpkg config first, else fetch from GitHub.
+    # vcpkg's pybind11:x64-mingw-dynamic is unusable because its python3
+    # dependency is marked unsupported on MinGW, so FetchContent is the
+    # reliable path on Windows/MinGW.
+    # -----------------------------------------------------------------------
+    find_package(pybind11 CONFIG QUIET)
+    if(NOT pybind11_FOUND)
+        include(FetchContent)
+        set(PYBIND11_VERSION 2.13.6)
+        FetchContent_Declare(
+            pybind11
+            URL https://github.com/pybind/pybind11/archive/refs/tags/v${PYBIND11_VERSION}.tar.gz
+            DOWNLOAD_EXTRACT_TIMESTAMP OFF
+        )
+        # Let pybind11 locate the interpreter/library itself.
+        set(PYBIND11_FINDPYTHON ON CACHE BOOL "" FORCE)
+        FetchContent_MakeAvailable(pybind11)
+    endif()
+
+    # Locate Python explicitly so pybind11 does not rely on vcpkg's python3.
+    find_package(Python COMPONENTS Interpreter Development.Module REQUIRED)
+
+    # Info used in stub generator
+    file(WRITE "${CMAKE_BINARY_DIR}/python_interpreter.txt"
+     "${Python_EXECUTABLE}\n")
+
     pybind11_add_module(logger_module
         python/bindings.cpp
         src/log_queue.cpp
